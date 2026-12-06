@@ -1,0 +1,59 @@
+name: VisualCI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  screenshots:
+    name: Screenshots of every theme
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Build the UI
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build Navidrome
+        run: go build -tags=netgo,sqlite_fts5 -o navidrome .
+
+      - name: Install Playwright
+        working-directory: ui
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Take the screenshots
+        run: |
+          work=$(mktemp -d)
+          node ui/visualci/library.mjs "$work/music"
+          ND_MUSICFOLDER="$work/music" ND_DATAFOLDER="$work/data" ND_PORT=4533 ND_ADDRESS=127.0.0.1 \
+            ND_ENABLEINSIGHTSCOLLECTOR=false ./navidrome > "$work/navidrome.log" 2>&1 &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:4533/ping > /dev/null && break; sleep 1; done
+          cd ui && node visualci/screenshots.mjs visualci-out
+
+      - uses: DocSpring/visualci/clients/github-action@v0.2.32
+        with:
+          token: ${{ secrets.VISUALCI_TOKEN }}
+          upload: ui/visualci-out
